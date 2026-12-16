@@ -6,6 +6,7 @@ positions) are excluded from training, otherwise the CNN memorizes the
 wrong label and the defect passes as OK.
 """
 import sys, os, json
+from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import cv2
@@ -55,6 +56,10 @@ train_m = ~in_test_photo & ~in_test_site & ~excl
 testP_m = in_test_photo & ~in_test_site & ~excl
 testS_m = in_test_site & ~in_test_photo & ~excl
 print(f"train {train_m.sum()}  test-photo {testP_m.sum()}  test-site {testS_m.sum()}")
+if not train_m.any():
+    sys.exit("No training samples left. Check TEST_PHOTOS and label_suspects.json.")
+if not testP_m.any():
+    print("WARNING: No held-out photo samples. Check TEST_PHOTOS against the dataset.")
 
 class Crops(Dataset):
     def __init__(self, X, y, augment):
@@ -121,6 +126,9 @@ train_dl = DataLoader(Crops(X[train_m], y[train_m], True), batch_size=128,
                       sampler=sampler, num_workers=0)
 
 def evaluate(mask, name):
+    if not mask.any():
+        print(f"  {name}: skipped (no held-out samples)")
+        return np.empty(0, dtype=np.int64)
     net.eval()
     dl = DataLoader(Crops(X[mask], y[mask], False), batch_size=256)
     preds = []
@@ -144,33 +152,35 @@ for epoch in range(EPOCHS):
         loss = crit(net(xb), yb)
         loss.backward()
         opt.step()
-        tot += float(loss) * len(yb)
+        tot += loss.item() * len(yb)
         n += len(yb)
     sched.step()
     print(f"epoch {epoch}: loss {tot/n:.4f}")
     if epoch % 5 == 4 or epoch == EPOCHS - 1:
         evaluate(testP_m, "test-photo")
-        evaluate(testS_m, "test-site ")
+        evaluate(testS_m, "test-site")
 
 # final report + DD21
 pP = evaluate(testP_m, "final test-photo")
-pS = evaluate(testS_m, "final test-site ")
+evaluate(testS_m, "final test-site")
 
 net.eval()
 dd21 = refdes == "DD21"
-with torch.no_grad():
-    logits = net(torch.stack([Crops(X, y, False)[i][0]
-                              for i in np.where(dd21)[0]]))
-    prob = torch.softmax(logits, 1)[:, 1].numpy()
-print("DD21 (populated on interposer) p(present) per photo:",
-      np.round(prob, 3), "photos:", photo[dd21])
+if dd21.any():
+    with torch.no_grad():
+        logits = net(torch.stack([Crops(X, y, False)[i][0]
+                                  for i in np.where(dd21)[0]]))
+        prob = torch.softmax(logits, 1)[:, 1].numpy()
+    print("DD21 (populated on interposer) p(present) per photo:",
+          np.round(prob, 3), "photos:", photo[dd21])
 
 # misclassified sites on test-photo set (consistent errors are interesting)
-errP = np.where(testP_m)[0][pP != y[testP_m]]
-from collections import Counter
-print("test-photo errors by refdes:",
-      Counter(zip(refdes[errP], y[errP])).most_common(20))
+if testP_m.any():
+    errP = np.where(testP_m)[0][pP != y[testP_m]]
+    print("test-photo errors by refdes:",
+          Counter(zip(refdes[errP], y[errP])).most_common(20))
 
+os.makedirs(os.path.dirname(os.path.abspath(MODEL_OUT)), exist_ok=True)
 torch.jit.script(net).save(MODEL_OUT)
 # margin sidecar: inference (presence_cnn.model_margin) crops with the
 # margin the model was trained on — a mismatch silently breaks verdicts

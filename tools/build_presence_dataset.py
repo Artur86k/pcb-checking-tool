@@ -12,6 +12,7 @@ import numpy as np
 from overlay_tool.outline import load_outline
 from overlay_tool.pnp import load_pnp
 from overlay_tool.bom import load_bom
+from overlay_tool.presence import in_board_bounds
 from overlay_tool.register import load_photo, register_photo
 from overlay_tool import distortion
 
@@ -31,10 +32,7 @@ print(f"margin {MARGIN} mm -> {OUT}")
 o = load_outline(BASE + "/board_outline/SNT_rev3_1_board_outline.DXF")
 parts = load_pnp(BASE + "/pick_place/Pick Place for SNT_rev3_1.txt")
 bom = load_bom(BASE + "/bom/P71_TXRX_rev3_1.xlsx")
-parts = [p for p in parts
-         if o.xmin - 1 <= p.x_mm <= o.xmax + 1
-         and o.ymin - 1 <= p.y_mm <= o.ymax + 1
-         and p.refdes in bom]
+parts = [p for p in parts if in_board_bounds(p, o) and p.refdes in bom]
 
 def small_warp(path, side):
     img = load_photo(path)
@@ -102,6 +100,10 @@ for path, side, r in photos:
         sides.append(side)
     print(os.path.basename(path), "done", len(X))
 
+if not X:
+    sys.exit("No crops collected. Check the reference photos, registration "
+             "scores and matching P&P and BOM designators.")
+os.makedirs(os.path.dirname(os.path.abspath(OUT)), exist_ok=True)
 np.savez_compressed(OUT,
                     X=np.stack(X), y=np.array(y),
                     refdes=np.array(ref_ids), photo=np.array(photo_ids),

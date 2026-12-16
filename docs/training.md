@@ -12,8 +12,10 @@ pip install opencv-python numpy matplotlib ezdxf rawpy pillow pandas openpyxl to
 
 CPU torch is enough — training takes minutes.
 
-Project data expected next to `overlay_tool/` (paths are constants at the
-top of each `tools/` script — edit them for your board):
+Project data expected next to `overlay_tool/`. Update the input paths in
+`tools/build_presence_dataset.py` for your board. Set the same pick-and-place
+path in the `load_pnp` calls in `tools/audit_labels.py` and
+`tools/train_presence_cnn.py`.
 
 ```
 board_outline/<your board>.DXF     board outline
@@ -73,13 +75,18 @@ units. Sites listed here are excluded from training and evaluation.
 
 ## 4. Train
 
+Set `TEST_PHOTOS` in `tools/train_presence_cnn.py` to the filenames of two
+accepted photos, one per side. Leave other photos for training. If a
+holdout has no samples, the script skips its metrics and reports why.
+
 ```
 python tools/train_presence_cnn.py
 ```
 
 ~19k samples / 25 epochs ≈ minutes on CPU. Reads the dataset and the
 suspects file, prints held-out metrics every 5 epochs and writes
-`golden/presence_cnn.pt` (TorchScript).
+`golden/presence_cnn.pt` (TorchScript) and `golden/presence_cnn.json`
+(crop margin). Copy both files together when moving the model to another PC.
 
 What to expect in the log:
 
@@ -121,6 +128,6 @@ condition the model has seen makes it more robust.
 - **Crop margin 0.7 mm** around the body — the crop then covers pads,
   solder fillets and silkscreen, which carry much of the mounted/bare
   signal. Chosen by ablation (false verdicts per photo: 0.2 mm → 4.9,
-  0.4 mm → 4.3, **0.7 mm → 2.3**, 1.0 mm → 3.5). If you change it in
-  `build_presence_dataset.py`, change `presence_cnn.MARGIN_MM` to match —
-  the deployed model and the inference crops must use the same margin.
+  0.4 mm → 4.3, **0.7 mm → 2.3**, 1.0 mm → 3.5). Training records the
+  dataset margin in the JSON file. Inference reads that value and uses
+  `presence_cnn.MARGIN_MM` as a fallback for older models without metadata.
