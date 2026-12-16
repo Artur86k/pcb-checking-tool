@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -206,8 +207,12 @@ _ROW_RE = re.compile(
 
 def load_pnp(path: str) -> list[Part]:
     """Parse an Altium 'Pick Place for ...' text export."""
-    with open(path, encoding="cp1251", errors="replace") as f:
-        raw_lines = f.read().splitlines()
+    # Preserve Cyrillic DNP comments in both modern and legacy exports.
+    data = Path(path).read_bytes()
+    try:
+        raw_lines = data.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        raw_lines = data.decode("cp1251", errors="replace").splitlines()
 
     # Comments may contain embedded newlines; re-join lines until the quote
     # count is even so every logical row is one string.

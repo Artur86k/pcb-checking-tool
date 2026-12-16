@@ -234,6 +234,7 @@ class OverlayApp:
                 self.images[i].remove()
                 self.images[i] = None
             self.warped[i] = None
+            self.reg_info[i] = None
             self._clear_presence(i)
             if self.outline_artists[i] is not None:
                 self.outline_artists[i].remove()
@@ -394,6 +395,9 @@ class OverlayApp:
                     f"MANY false verdicts (hundreds on a large board).\n\n"
                     f"Run the check anyway?"):
                 return
+        # A failed side must never contribute verdicts from a previous run.
+        for i in range(len(SIDE_KEYS)):
+            self._clear_presence(i)
         for b in self.buttons:
             b.config(state=tk.DISABLED)
         threading.Thread(target=self._presence_worker, daemon=True).start()
@@ -403,6 +407,7 @@ class OverlayApp:
         method = "CNN" if use_cnn else "color"
         checked = 0
         fit_notes: list[str] = []
+        failures: dict[str, str] = {}
         checkable = [p for p in self.parts if not _is_testpoint(p)]
         for i, side in enumerate(SIDE_KEYS):
             if self.warped[i] is None or self.reg_info[i] is None:
@@ -419,13 +424,8 @@ class OverlayApp:
                 samples = distortion.measure_offsets(
                     full, self.outline, self.parts, side, hom, scale)
                 field = distortion.fit_field(samples)
-                if field is not None:
-                    fit_notes.append(
-                        f"{side} fit {field.rmse_before:.2f}→"
-                        f"{field.rmse_after:.2f}mm")
                 disp = distortion.warp_board_raster(
                     full, self.outline, hom, scale, self.outline.scale, field)
-                self.root.after(0, self._apply_corrected_image, i, disp)
                 if use_cnn:
                     raster = distortion.warp_board_raster(
                         full, self.outline, hom, scale, presence_cnn.PPMM,
@@ -436,12 +436,17 @@ class OverlayApp:
                 else:
                     res = check_presence(disp, self.outline, checkable, side)
             except Exception as ex:
-                self.root.after(0, messagebox.showerror,
-                                "Presence check failed", str(ex))
+                failures[side] = str(ex)
                 continue
+            if field is not None:
+                fit_notes.append(
+                    f"{side} fit {field.rmse_before:.2f}→"
+                    f"{field.rmse_after:.2f}mm")
             checked += len(res)
+            self.root.after(0, self._apply_corrected_image, i, disp)
             self.root.after(0, self._presence_side_done, i, res)
-        self.root.after(0, self._presence_finished, checked, method, fit_notes)
+        self.root.after(0, self._presence_finished, checked, method, fit_notes,
+                        failures)
 
     def _apply_corrected_image(self, i: int, disp):
         """Swap the displayed photo for the distortion-corrected raster."""
@@ -469,23 +474,32 @@ class OverlayApp:
         return sorted(missing), sorted(extra)
 
     def _presence_finished(self, checked: int, method: str,
-                           fit_notes: list[str] | None = None):
+                           fit_notes: list[str], failures: dict[str, str]):
         for b in self.buttons:
             b.config(state=tk.NORMAL)
+        if failures:
+            messagebox.showerror(
+                "Presence check failed",
+                "\n".join(f"{side}: {msg}" for side, msg in failures.items()))
+        failed = f"FAILED on {', '.join(failures)} — " if failures else ""
+        if failures and not checked:
+            self.status.config(text=f"Presence ({method}): {failed}0 checked")
+            return
         missing, extra = self._verdicts()
         names = ", ".join(missing + [f"{r}!" for r in extra])
         if len(names) > 100:
             names = names[:97] + "…"
         fit = f"  [distortion {', '.join(fit_notes)}]" if fit_notes else ""
-        bom_note = "" if self.bom is not None else "  (no BOM: DNP unknown)"
+        bom_note = "" if self.bom is not None else "  (DNP from P&P)"
         self.status.config(
-            text=f"Presence ({method}): {checked} checked — "
+            text=f"Presence ({method}): {failed}{checked} checked — "
                  f"{len(missing)} missing, {len(extra)} unexpected"
                  + (f": {names}" if names else "") + bom_note + fit)
         if missing or extra:
             msg = ""
             if missing:
-                msg += (f"NOT MOUNTED but required by the BOM "
+                source = "the BOM" if self.bom is not None else "P&P"
+                msg += (f"NOT MOUNTED but required by {source} "
                         f"({len(missing)}):\n" + ", ".join(missing) + "\n\n")
             if extra:
                 msg += (f"Mounted on DNP / unknown positions "

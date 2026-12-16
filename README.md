@@ -47,8 +47,9 @@ with **Open BOM…**; the "Не устанавливается" row defines DNP 
 Verdict frames: **green** = board matches the BOM (part mounted where
 expected, or DNP/not-in-BOM position empty); **red** = mismatch (expected
 part missing, or a part mounted on a DNP/unknown position). Hover a frame
-for the verdict and score. Without a BOM every position is treated as
-expected-populated. Two detection backends:
+for the verdict and score. Without a BOM, the P&P comment "Не устанавливается"
+marks DNP positions. Test points and positions more than 1 mm outside the
+outline bounds are skipped. Two detection backends:
 
 - **CNN** (preferred): a small TorchScript classifier over body-aligned
   64×64 ROIs, used when `golden/presence_cnn.pt` exists and `torch` is

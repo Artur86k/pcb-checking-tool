@@ -26,7 +26,7 @@ import numpy as np
 
 from .outline import Outline
 from .pnp import Part
-from .presence import extract_roi
+from .presence import extract_roi, in_board_bounds
 
 PPMM = 20.0          # measurement ROI resolution
 SEARCH_MM = 0.6      # +- template search range
@@ -80,8 +80,7 @@ def measure_offsets(full_rgb: np.ndarray, outline: Outline, parts: list[Part],
     """
     sel = [p for p in parts if p.side == side
            and (skip is None or p.refdes not in skip)
-           and outline.xmin - 1 <= p.x_mm <= outline.xmax + 1
-           and outline.ymin - 1 <= p.y_mm <= outline.ymax + 1]
+           and in_board_bounds(p, outline)]
     gray = {}
     groups: dict[str, list[Part]] = {}
     for p in sel:

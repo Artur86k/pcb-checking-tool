@@ -134,6 +134,12 @@ class PresenceResult:
     present: bool
 
 
+def in_board_bounds(part: Part, outline: Outline) -> bool:
+    """Allow 1 mm for edge placements, ignoring parked parts outside the board."""
+    return (outline.xmin - 1 <= part.x_mm <= outline.xmax + 1
+            and outline.ymin - 1 <= part.y_mm <= outline.ymax + 1)
+
+
 def board_mask_hue(warped_rgb: np.ndarray,
                    board_mask: np.ndarray) -> tuple[float, float]:
     """Median (hue, sat) of the solder mask over the board silhouette.
@@ -186,7 +192,7 @@ def check_presence(warped_rgb: np.ndarray, outline: Outline,
     hue0, _sat0 = board_mask_hue(warped_rgb, outline.mask)
     results: dict[str, PresenceResult] = {}
     for part in parts:
-        if part.side != side:
+        if part.side != side or not in_board_bounds(part, outline):
             continue
         patch = extract_frame_patch(warped_rgb, outline, part)
         hsv = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV).astype(np.float32)

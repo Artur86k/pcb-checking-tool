@@ -20,7 +20,7 @@ import numpy as np
 
 from .outline import Outline
 from .pnp import Part
-from .presence import PresenceResult, extract_roi
+from .presence import PresenceResult, extract_roi, in_board_bounds
 
 MODEL_FILE = os.path.join("golden", "presence_cnn.pt")
 INPUT_SIZE = 64
@@ -81,10 +81,7 @@ def _load(path: str | None = None):
 
 
 def _select(outline: Outline, parts: list[Part], side: str) -> list[Part]:
-    return [p for p in parts
-            if p.side == side
-            and outline.xmin - 1 <= p.x_mm <= outline.xmax + 1
-            and outline.ymin - 1 <= p.y_mm <= outline.ymax + 1]
+    return [p for p in parts if p.side == side and in_board_bounds(p, outline)]
 
 
 def _run(sel: list[Part], rois: list[np.ndarray], side: str,
