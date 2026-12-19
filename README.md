@@ -140,3 +140,7 @@ not verify its electrical value, polarity, precise placement or solder quality.
 - **[Artur86k](https://github.com/Artur86k)** — Project owner, engineering, testing and validation.
 - **Claude** — Initial development and algorithm implementation.
 - **ChatGPT (Codex)** — Code review, performance improvements, photo registration enhancements, regression testing, documentation and demonstration materials.
+
+## License
+
+PCB Photo Overlay is available under the [MIT License](LICENSE).
