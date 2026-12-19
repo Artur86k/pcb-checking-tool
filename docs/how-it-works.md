@@ -12,19 +12,22 @@ by blind object detection.
 
 ## Inspection flow
 
+[View the complete program diagram](program-diagram.svg) to trace how the
+desktop app uses the trained model and how it handles missing inputs and failed checks.
+
 ```mermaid
 flowchart TD
     DXF[Board outline DXF] --> OUT[Rasterize outline\nmm frame, flood fill silhouette]
     PHOTO[Phone photo\nJPG / DNG] --> LOAD[Load + downscale\nDNG: LibRaw or embedded JPEG]
     LOAD --> SEG[Segment board from background\nborder-estimated bg color]
     OUT --> REG
-    SEG --> REG[Register photo -> outline\nminAreaRect coarse + ECC refine\ngate: silhouette IoU]
+    SEG --> REG[Check proportions and retry segmentation if needed\nminAreaRect coarse + ECC refine\nreport silhouette IoU]
     PNP[Pick & place file] --> ROI[Project per-refdes body frames\nfootprint -> size rules]
     REG --> DIST[Self-calibrate residual distortion\ncomponents as targets -> poly field]
     ROI --> DIST
     DIST --> RASTER[Corrected board raster]
     RASTER --> CLS{Presence per refdes}
-    CLS -->|CNN available| CNN[TorchScript CNN\n64x64 body-aligned crops, flip-TTA]
+    CLS -->|CNN available| CNN[TorchScript CNN on CUDA or CPU\n64x64 body-aligned crops, flip-TTA]
     CLS -->|fallback| HUE[Solder-mask color heuristic]
     BOM[BOM xlsx\nDNP list] --> VERDICT
     CNN --> VERDICT[Compare detection vs BOM]
@@ -64,8 +67,20 @@ touches the frame edge). Two classifier paths:
   shadows; a fixed Otsu split fails when the board itself has two appearance
   modes (green mask vs gold pour).
 
-Thin appendages (attached wires) are stripped by erode → keep main blob →
-dilate → intersect.
+The first pass erodes thin leads, keeps the largest connected region,
+then dilates and intersects it with the original silhouette. A connector
+on a thick cable can survive this step. A wire crossing the edge can also
+look like a notch.
+
+Before alignment, the app compares the rotated aspect ratio and the
+fractions of the bounding rectangle and convex hull occupied by the
+silhouette with the DXF. For suspicious shapes, it estimates background
+from the corners and finds the board's thick interior with a distance
+transform. It clips protrusions to that interior's expanded bounding box.
+On dark backgrounds it also tests a version with narrow gaps closed.
+Candidate selection uses coarse overlap with the actual DXF. If no candidate
+has an aspect ratio within a factor of 1.3 of the outline, registration
+stops. This prevents a cropped section from stretching to fill the board.
 
 ### 4. Registration
 
@@ -75,10 +90,11 @@ The board silhouette is matched to the outline silhouette:
    (× mirror for bottom-side photos — dictated by the declared side, never
    guessed, because a near-symmetric outline makes the wrong mirror score
    almost as well);
-2. each candidate is refined with ECC homography on Gaussian-blurred
-   silhouettes, coarse-to-fine (σ 12 → 3), best silhouette IoU wins;
-3. **gate**: the final IoU is reported and the UI warns below 0.90. No
-   measurement is trusted from a bad registration.
+2. Refine up to three candidates with ECC on blurred silhouettes (σ 12 → 3).
+   Recovered masks and nearly rectangular outlines get a temporary border
+   so expanding the board beyond the raster edges is penalized.
+3. The app displays the final IoU and warns below 0.90. Inspection can
+   still run, so verify the alignment before relying on the verdicts.
 
 ### 5. Distortion self-calibration (`overlay_tool/distortion.py`)
 
@@ -92,7 +108,9 @@ calibration target:
    vector in board mm;
 2. a degree-3 polynomial offset field is robust-fitted (iterative trimming
    rejects bad matches and real placement outliers);
-3. the board raster is remapped by the field.
+3. the board raster is remapped by the field. The cubic is evaluated along
+   the two coordinate axes using Horner's rule to avoid allocating a
+   ten-column matrix for every pixel.
 
 Median frame-to-part offset drops from ~0.22 mm to ~0.05 mm, verified by
 re-measuring on the corrected raster. Estimated per photo at inspection

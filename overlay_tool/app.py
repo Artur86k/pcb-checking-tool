@@ -11,10 +11,13 @@ settings file and restored automatically on the next launch.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
 import tkinter as tk
+from logging.handlers import RotatingFileHandler
+from time import perf_counter
 from tkinter import filedialog, messagebox
 
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -25,12 +28,29 @@ from .bom import BomItem, load_bom
 from .outline import Outline, load_outline
 from .pnp import Part, load_pnp
 from .presence import PresenceResult, check_presence
-from . import distortion, presence_cnn
-from .register import load_photo, register_photo
+from . import APP_TITLE, distortion, presence_cnn
+from .register import PhotoCache, register_photo
 
 IOU_WARN = 0.90  # below this, flag the fit as questionable
 
 SETTINGS_FILE = os.path.join(os.path.expanduser("~"), ".pcb_overlay_tool.json")
+LOG_FILE = os.path.join(os.path.expanduser("~"), ".pcb_overlay_tool.log")
+_log = logging.getLogger(__name__)
+
+
+def _configure_logging():
+    """Keep local timings bounded. Failure to create a log must not block startup."""
+    logger = logging.getLogger(__package__)
+    if logger.handlers:
+        return
+    try:
+        handler = RotatingFileHandler(LOG_FILE, maxBytes=1_000_000,
+                                      backupCount=2, encoding="utf-8")
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
 IMAGE_TYPES = [
     ("Images", "*.jpg *.jpeg *.png *.bmp *.tif *.tiff "
@@ -98,7 +118,7 @@ class OverlayApp:
         self.root = root
         self.settings = load_settings()
         self.outline: Outline | None = None
-        root.title("PCB Photo Overlay")
+        root.title(APP_TITLE)
         # last session's window size/position, else fit the screen so the
         # bottom controls are visible at startup
         geo = self.settings.get("geometry")
@@ -119,7 +139,7 @@ class OverlayApp:
         self.bom: dict[str, BomItem] | None = None
         self.frame_artists: list[list] = [[], []]  # LineCollections per side
         self.warped: list = [None, None]           # registered photo per side
-        self.reg_info: list = [None, None]         # (path, homography, width)
+        self.reg_info: list = [None, None]  # (path, homography, width, original)
         self.presence: list[dict[str, PresenceResult]] = [{}, {}]
         self.absent_artists: list[list] = [[], []]
         for ax, name in zip(self.axes, SIDE_NAMES):
@@ -227,7 +247,7 @@ class OverlayApp:
         self.outline = outline
         self.settings["outline"] = path
         save_settings(self.settings)
-        self.root.title(f"PCB Photo Overlay — {os.path.basename(path)}")
+        self.root.title(f"{APP_TITLE} — {os.path.basename(path)}")
 
         for i, (ax, name) in enumerate(zip(self.axes, SIDE_NAMES)):
             if self.images[i] is not None:
@@ -403,8 +423,10 @@ class OverlayApp:
         threading.Thread(target=self._presence_worker, daemon=True).start()
 
     def _presence_worker(self):
+        started = perf_counter()
         use_cnn = presence_cnn.available()
         method = "CNN" if use_cnn else "color"
+        devices = set()
         checked = 0
         fit_notes: list[str] = []
         failures: dict[str, str] = {}
@@ -415,29 +437,44 @@ class OverlayApp:
             self.root.after(0, self.status.config, {
                 "text": f"Presence ({method}): compensating lens distortion — "
                         f"{SIDE_NAMES[i]} …"})
+            begin = perf_counter()
             try:
-                path, hom, small_w = self.reg_info[i]
-                full = load_photo(path, max_dim=100000)
+                path, hom, small_w, original = self.reg_info[i]
+                full = original.full(path)
+                loaded = perf_counter()
                 scale = full.shape[1] / small_w
                 # self-calibrate residual distortion on the components,
                 # then work from the corrected board raster
                 samples = distortion.measure_offsets(
                     full, self.outline, self.parts, side, hom, scale)
                 field = distortion.fit_field(samples)
+                fitted = perf_counter()
                 disp = distortion.warp_board_raster(
                     full, self.outline, hom, scale, self.outline.scale, field)
                 if use_cnn:
                     raster = distortion.warp_board_raster(
                         full, self.outline, hom, scale, presence_cnn.PPMM,
                         field)
+                    warped = perf_counter()
                     res = presence_cnn.classify_raster(
                         raster, presence_cnn.PPMM, self.outline, checkable,
                         side)
+                    device = presence_cnn.active_device()
+                    devices.add(device)
                 else:
+                    warped = perf_counter()
                     res = check_presence(disp, self.outline, checkable, side)
+                    device = "cpu"
             except Exception as ex:
+                _log.warning("check side=%s failed=%s elapsed_s=%.3f",
+                             side, type(ex).__name__, perf_counter() - begin)
                 failures[side] = str(ex)
                 continue
+            done = perf_counter()
+            _log.info("check side=%s method=%s device=%s cached=%s parts=%d "
+                      "load_s=%.3f fit_s=%.3f warp_s=%.3f classify_s=%.3f total_s=%.3f",
+                      side, method, device, original.cached, len(res), loaded - begin,
+                      fitted - loaded, warped - fitted, done - warped, done - begin)
             if field is not None:
                 fit_notes.append(
                     f"{side} fit {field.rmse_before:.2f}→"
@@ -445,8 +482,11 @@ class OverlayApp:
             checked += len(res)
             self.root.after(0, self._apply_corrected_image, i, disp)
             self.root.after(0, self._presence_side_done, i, res)
+        elapsed = perf_counter() - started
+        _log.info("inspection parts=%d failed_sides=%d worker_s=%.3f",
+                  checked, len(failures), elapsed)
         self.root.after(0, self._presence_finished, checked, method, fit_notes,
-                        failures)
+                        failures, elapsed, "/".join(sorted(devices)).upper())
 
     def _apply_corrected_image(self, i: int, disp):
         """Swap the displayed photo for the distortion-corrected raster."""
@@ -474,7 +514,8 @@ class OverlayApp:
         return sorted(missing), sorted(extra)
 
     def _presence_finished(self, checked: int, method: str,
-                           fit_notes: list[str], failures: dict[str, str]):
+                           fit_notes: list[str], failures: dict[str, str],
+                           elapsed: float, device: str):
         for b in self.buttons:
             b.config(state=tk.NORMAL)
         if failures:
@@ -491,8 +532,9 @@ class OverlayApp:
             names = names[:97] + "…"
         fit = f"  [distortion {', '.join(fit_notes)}]" if fit_notes else ""
         bom_note = "" if self.bom is not None else "  (DNP from P&P)"
+        backend = f"{method} {device}" if device else method
         self.status.config(
-            text=f"Presence ({method}): {failed}{checked} checked — "
+            text=f"Presence ({backend}, {elapsed:.2f}s): {failed}{checked} checked — "
                  f"{len(missing)} missing, {len(extra)} unexpected"
                  + (f": {names}" if names else "") + bom_note + fit)
         if missing or extra:
@@ -747,14 +789,24 @@ class OverlayApp:
             self.root.after(
                 0, self.status.config,
                 {"text": f"Registering {os.path.basename(path)} …"})
+            begin = perf_counter()
             try:
-                rgb = load_photo(path)
+                original = PhotoCache()
+                rgb = original.preview(path)
+                loaded = perf_counter()
                 res = register_photo(rgb, outline, side=SIDE_KEYS[side])
             except Exception as ex:
+                _log.warning("register side=%s failed=%s elapsed_s=%.3f",
+                             SIDE_KEYS[side], type(ex).__name__, perf_counter() - begin)
                 self.root.after(0, self._register_failed, path, str(ex))
                 continue
+            done = perf_counter()
+            _log.info("register side=%s load_s=%.3f align_s=%.3f total_s=%.3f "
+                      "iou=%.5f recovered=%s cached=%s", SIDE_KEYS[side],
+                      loaded - begin, done - loaded, done - begin,
+                      res.iou, res.recovered, original.cached)
             self.root.after(0, self._register_done, side, path, res,
-                            rgb.shape[1])
+                            rgb.shape[1], original)
         self.root.after(0, self._jobs_finished)
 
     def _jobs_finished(self):
@@ -766,7 +818,8 @@ class OverlayApp:
         messagebox.showerror("Registration failed",
                              f"{os.path.basename(path)}\n\n{msg}")
 
-    def _register_done(self, side: int, path: str, res, photo_w: int):
+    def _register_done(self, side: int, path: str, res, photo_w: int,
+                       original: PhotoCache):
         ax = self.axes[side]
         if self.images[side] is not None:
             self.images[side].remove()
@@ -780,7 +833,7 @@ class OverlayApp:
             img, extent=extent, zorder=1, aspect="auto",
             alpha=self.alpha.get() / 100.0, interpolation="bilinear")
         self.warped[side] = res.warped_rgb
-        self.reg_info[side] = (path, res.homography, photo_w)
+        self.reg_info[side] = (path, res.homography, photo_w, original)
         self._clear_presence(side)
 
         self.settings[SIDE_KEYS[side]] = path
@@ -822,6 +875,8 @@ class OverlayApp:
 
 
 def main(argv: list[str] | None = None):
+    _configure_logging()
+    _log.info("Starting %s", APP_TITLE)
     argv = sys.argv[1:] if argv is None else argv
     dxf = argv[0] if argv else None
 

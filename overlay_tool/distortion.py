@@ -51,6 +51,27 @@ class OffsetField:
         A = _poly_terms(np.asarray(x, float), np.asarray(y, float), self.deg)
         return A @ self.coef_x, A @ self.coef_y
 
+    def grid(self, x, y):
+        """Evaluate on a regular raster without a pixels × terms matrix."""
+        if self.deg != 3:
+            return self(*np.meshgrid(x, y))
+        x = np.asarray(x, float)[None, :] / 100.0
+        y = np.asarray(y, float)[:, None] / 100.0
+
+        def cubic(c):
+            # Same coefficient order as _poly_terms. Compute each row's
+            # x polynomial once, then use Horner's rule along y.
+            a = c[0] + x * (c[1] + x * (c[3] + x * c[6]))
+            b = c[2] + x * (c[4] + x * c[7])
+            result = (c[5] + x * c[8]) + y * c[9]
+            result *= y
+            result += b
+            result *= y
+            result += a
+            return result
+
+        return cubic(self.coef_x), cubic(self.coef_y)
+
 
 def _poly_terms(x, y, deg):
     # normalized to ~[-1,1] for conditioning; board coords are < 100 mm
@@ -158,13 +179,11 @@ def warp_board_raster(full_rgb: np.ndarray, outline: Outline,
     if field is None:
         return raster
     # remap: corrected(u,v) = raster(u + dx*ppmm, v - dy*ppmm)
-    u, v = np.meshgrid(np.arange(w, dtype=np.float32),
-                       np.arange(h, dtype=np.float32))
-    x_mm = u / ppmm + outline.xmin
-    y_mm = outline.ymax - v / ppmm
-    dx, dy = field(x_mm.ravel(), y_mm.ravel())
-    map_x = (u + dx.reshape(h, w).astype(np.float32) * ppmm)
-    map_y = (v - dy.reshape(h, w).astype(np.float32) * ppmm)
+    u = np.arange(w, dtype=np.float32)
+    v = np.arange(h, dtype=np.float32)
+    dx, dy = field.grid(u / ppmm + outline.xmin, outline.ymax - v / ppmm)
+    map_x = u[None, :] + dx.astype(np.float32) * ppmm
+    map_y = v[:, None] - dy.astype(np.float32) * ppmm
     return cv2.remap(raster, map_x, map_y, cv2.INTER_LINEAR)
 
 

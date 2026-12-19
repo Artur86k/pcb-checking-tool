@@ -1,30 +1,51 @@
-# PCB Photo Overlay / AOI Tool
+# PCB Photo Overlay
 
-Inspect a populated PCB from handheld phone photos by registering them to the
-board's design data — no fixture, no scanner.
+**Version 1.0.0** · [Program diagram](#program-diagram) · [How inspection works](docs/how-it-works.md) · [CNN training](docs/training.md)
 
-The Tkinter app (`python -m overlay_tool`) shows two plots (top / bottom side).
-A DXF board outline is rasterized and never moves; each opened photo is
-segmented, aligned (rotation / mirror / scale / perspective, ECC-refined on
-silhouettes) and warped into the outline's mm frame. A pick-and-place file
-projects every component's body rectangle onto the photo, so each refdes
-becomes an addressable ROI.
+Inspect both sides of an assembled PCB from handheld photos. This Python
+desktop app aligns each photo to the DXF board outline, draws component
+frames from an Altium pick-and-place export and flags missing or unexpected
+parts against an Excel bill of materials (BOM).
 
-**Detailed description and working scheme: [docs/how-it-works.md](docs/how-it-works.md)**
+Registration can isolate the board from attached wires and connectors.
+The app corrects residual lens distortion and runs the component classifier
+on CUDA or CPU. Zoom into a flagged location, hover for its designator and
+score, or export the annotated view as a PNG.
 
-## Features
+## Quick start
 
-- **Registration**: board segmentation → minAreaRect coarse align (4 rotations
-  × mirror) → coarse-to-fine ECC homography refinement; silhouette IoU is
-  reported and warned about when low.
-- **Pick & place overlay**: Altium text export parsing, footprint → body-size
-  rule chain (explicit `WxH` in the name, 4-digit chip codes imperial/metric,
-  package table, photo-measured entries). Sizes verified against real board
-  photos; approximate guesses are drawn dashed.
-- **RAW support**: Samsung compressed DNGs load via the embedded full-size JPEG
-  preview when LibRaw can't unpack the raw stream.
-- **UI**: wheel zoom at cursor, left-drag pan, hover shows refdes / footprint /
-  size / rotation, photo opacity slider, overlay PNG export.
+Run `install.bat` on Windows, or use these commands from the repository root
+with Python 3.10 or later and Tkinter installed.
+
+```sh
+python -m pip install -r requirements.txt
+python tools/check_install.py
+python -m overlay_tool --version
+python -m overlay_tool
+```
+
+1. Open a DXF outline, or pass its path at launch with `python -m overlay_tool board.dxf`.
+2. Load a top photo, a bottom photo or both. Use the matching side button.
+   The app supports JPEG, PNG and camera RAW files including DNG and CR3.
+3. Open the Altium pick-and-place text file and the Excel BOM. Check that the
+   outline and component frames align with the board. Dashed frames indicate
+   estimated package sizes.
+4. Select **Check presence**. Review red frames and any positions hidden by
+   wires. Green frames indicate agreement with the expected assembly.
+
+**Bring your own board files and model.** Design data, photographs and
+trained weights stay local. For CNN inspection, place the trained
+`presence_cnn.pt` and matching `presence_cnn.json` in `golden/`.
+Without the model or PyTorch, the app offers a less reliable color check.
+
+## Program diagram
+
+The left side follows a desktop inspection from file loading to the final
+overlay. The right side shows how the training tools prepare the model.
+
+[Open the full-size diagram](docs/program-diagram.svg)
+
+![PCB inspection pipeline, component verdicts and offline CNN training](docs/program-diagram.svg)
 
 ## Distortion self-calibration
 
@@ -65,35 +86,39 @@ outline bounds are skipped. Two detection backends:
 - **Color heuristic** (fallback): fraction of solder-mask-colored pixels
   inside the body frame.
 
-## Installation
-
-Windows: run **`install.bat`** (installs everything from
-`requirements.txt` and verifies the setup, including whether the CNN
-model is in place). Any OS, manually:
-
-```
-pip install -r requirements.txt
-python tools/check_install.py
-```
-
-torch is only needed for the CNN presence backend and the training
-scripts; without it the app runs with the color-heuristic fallback.
-
-## Usage
-
-```
-python -m overlay_tool [board_outline.dxf]
-```
-
-Open the outline DXF, the top/bottom photos and the pick & place file from the
-toolbar. File choices are remembered between sessions
-(`~/.pcb_overlay_tool.json`).
+## Capture and review
 
 Photos should be shot as perpendicular as possible on a dark, matte
-background; the whole board must be in frame.
+background. Keep the whole board in frame. A lead or connector can extend
+outside the board. The app checks the segmented shape against the DXF and
+tries to isolate the board from protruding cables. Verify any components
+hidden by wires manually.
 
-## Roadmap
+Use the wheel to zoom, drag to pan and adjust photo opacity to inspect the
+alignment. The app saves file choices and window geometry in
+`~/.pcb_overlay_tool.json`.
 
-Per-refdes defect detection (missing / wrong / misplaced components) using the
-projected ROIs: FFT high-frequency energy, edge density and color metrics
-against a known-good board — see `CLAUDE.md` for the full pipeline plan.
+## Speed and diagnostics
+
+The app automatically uses CUDA for the CNN when supported by the installed
+PyTorch build and GPU. If CUDA fails, the same network retries on the CPU.
+To choose a device in PowerShell, set the preference before launch.
+
+```powershell
+$env:PCB_CNN_DEVICE = "cpu"  # auto (default), cpu, or cuda
+python -m overlay_tool
+```
+
+The status bar shows the device and inspection worker time. The rotating
+log at `~/.pcb_overlay_tool.log` records registration, photo loading,
+distortion fitting, warping and classification times in seconds. A recovered
+outline is marked `recovered=True`. The app retains up to 640 MiB of decoded
+pixels per side to avoid reopening large photos. Reopen any photo changed
+on disk before checking it again.
+
+Run `python -m unittest discover -v` for the synthetic regression tests.
+
+## Inspection limits
+
+The classifier checks whether a part appears mounted. A green frame does
+not verify its electrical value, polarity, precise placement or solder quality.

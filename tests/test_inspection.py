@@ -12,6 +12,7 @@ from overlay_tool.bom import load_bom
 from overlay_tool.outline import Outline
 from overlay_tool.pnp import Part, load_pnp
 from overlay_tool.presence import PresenceResult, check_presence
+from overlay_tool.register import PhotoCache
 
 
 class DesignFilesTest(unittest.TestCase):
@@ -66,7 +67,7 @@ class PresenceTest(unittest.TestCase):
     @patch("overlay_tool.app.messagebox")
     @patch("overlay_tool.app.presence_cnn.available", return_value=False)
     @patch("overlay_tool.app.threading.Thread")
-    @patch("overlay_tool.app.load_photo")
+    @patch.object(PhotoCache, "full")
     def test_failed_recheck_discards_old_verdicts(self, load, thread, available, box):
         # Execute Tk callbacks and the worker synchronously without a display.
         app = OverlayApp.__new__(OverlayApp)
@@ -79,14 +80,18 @@ class PresenceTest(unittest.TestCase):
         app.images = [None, None]
         app.outline = self.outline
         app.warped = [self.rgb, self.rgb]
-        app.reg_info = [(side, np.eye(3), 101) for side in ("top", "bottom")]
+        app.reg_info = [(side, np.eye(3), 101, PhotoCache())
+                        for side in ("top", "bottom")]
         top, bottom = part("R1"), part("R2", side="bottom")
         app.parts = [top, bottom]
         app.bom = {}
         old = PresenceResult(top, 0, (0, 0, 0), True)
         app.presence = [{"R1": old}, {}]
         load.side_effect = [OSError("photo gone"), self.rgb]
-        app.run_presence_check()
+        with self.assertLogs("overlay_tool.app", level="INFO") as logs:
+            app.run_presence_check()
+        self.assertIn("failed=OSError", logs.output[0])
+        self.assertIn("classify_s=", logs.output[1])
         self.assertEqual(app.presence[0], {})
         self.assertEqual(set(app.presence[1]), {"R2"})
         box.showwarning.assert_not_called()

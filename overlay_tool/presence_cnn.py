@@ -13,7 +13,9 @@ CNN path can be used; callers fall back to the color heuristic otherwise.
 from __future__ import annotations
 
 import json
+import logging
 import os
+from contextlib import nullcontext
 
 import cv2
 import numpy as np
@@ -38,6 +40,9 @@ BATCH = 256
 
 _model = None
 _model_path = None
+_model_device = None
+_cuda_failed = False
+_log = logging.getLogger(__name__)
 
 
 def model_margin(path: str | None = None) -> float:
@@ -69,14 +74,18 @@ def available(path: str | None = None) -> bool:
         return False
 
 
-def _load(path: str | None = None):
-    global _model, _model_path
+def active_device() -> str:
+    return _model_device or "unloaded"
+
+
+def _load(path: str | None = None, device: str = "cpu"):
+    global _model, _model_path, _model_device
     import torch
     p = _find_model(path)
-    if _model is None or _model_path != p:
-        _model = torch.jit.load(p, map_location="cpu")
-        _model.eval()
+    if _model is None or _model_path != p or _model_device != device:
+        _model = torch.jit.load(p, map_location=device).eval()
         _model_path = p
+        _model_device = device
     return _model
 
 
@@ -86,8 +95,8 @@ def _select(outline: Outline, parts: list[Part], side: str) -> list[Part]:
 
 def _run(sel: list[Part], rois: list[np.ndarray], side: str,
          model_path: str | None, thresh: float) -> dict[str, PresenceResult]:
+    global _cuda_failed
     import torch
-    model = _load(model_path)
     crops, means = [], []
     for roi in rois:
         if side == "bottom":  # match training-time appearance normalization
@@ -95,15 +104,38 @@ def _run(sel: list[Part], rois: list[np.ndarray], side: str,
         means.append(roi.reshape(-1, 3).mean(axis=0))
         crops.append(cv2.resize(roi, (INPUT_SIZE, INPUT_SIZE),
                                 interpolation=cv2.INTER_AREA))
+    preference = os.getenv("PCB_CNN_DEVICE", "auto").lower()
+    if preference not in ("auto", "cpu", "cuda"):
+        raise ValueError("PCB_CNN_DEVICE must be auto, cpu or cuda")
+    if preference != "cpu" and not _cuda_failed:
+        try:
+            if torch.cuda.is_available():
+                return _predict(sel, crops, means, model_path, thresh, "cuda")
+            if preference == "cuda":
+                _log.warning("CUDA unavailable, using CPU")
+        except (RuntimeError, OSError, AssertionError) as ex:
+            # Retry the whole side, never mix devices within a result set.
+            _cuda_failed = True
+            _log.warning("CUDA inference failed, retrying on CPU: %s", ex)
+    return _predict(sel, crops, means, model_path, thresh, "cpu")
+
+
+def _predict(sel, crops, means, model_path, thresh, device):
+    import torch
+    model = _load(model_path, device)
     results: dict[str, PresenceResult] = {}
-    with torch.no_grad():
+    # Keep borderline probabilities close to CPU FP32. Restore the caller's
+    # precision settings even if a CUDA kernel fails.
+    precision = (torch.backends.cudnn.flags(enabled=True, allow_tf32=False)
+                 if device == "cuda" else nullcontext())
+    with torch.no_grad(), precision:
         for i0 in range(0, len(crops), BATCH):
             batch = np.stack(crops[i0:i0 + BATCH]).astype(np.float32) / 255.0
-            t = torch.from_numpy(batch.transpose(0, 3, 1, 2))
+            t = torch.from_numpy(batch.transpose(0, 3, 1, 2)).to(device)
             # flip-averaged prediction (presence is flip-invariant):
             # stabilizes borderline small parts
             prob = np.mean([
-                torch.softmax(model(v), dim=1)[:, 1].numpy()
+                torch.softmax(model(v), dim=1)[:, 1].cpu().numpy()
                 for v in (t, t.flip(3), t.flip(2), t.flip(2).flip(3))],
                 axis=0)
             for p, m, pp in zip(sel[i0:i0 + BATCH], means[i0:i0 + BATCH], prob):
