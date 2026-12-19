@@ -12,6 +12,16 @@ The app corrects residual lens distortion and runs the component classifier
 on CUDA or CPU. Zoom into a flagged location, hover for its designator and
 score, or export the annotated view as a PNG.
 
+## Try a sample inspection
+
+[Watch the 44-second walkthrough (MP4)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4) · [Open the example files and instructions](examples/luma-01/)
+
+[![LUMA 01 in PCB Photo Overlay, showing the top and bottom photos with placement frames](examples/luma-01/preview.jpg)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4)
+
+Find the missing resistor on **LUMA 01**, a fictional board with 92
+placements. The example includes two AI-generated photos, a matching DXF,
+pick-and-place data and an Excel BOM. You can run it without a trained model.
+
 ## Quick start
 
 Run `install.bat` on Windows, or use these commands from the repository root
@@ -33,8 +43,8 @@ python -m overlay_tool
 4. Select **Check presence**. Review red frames and any positions hidden by
    wires. Green frames indicate agreement with the expected assembly.
 
-**Bring your own board files and model.** Design data, photographs and
-trained weights stay local. For CNN inspection, place the trained
+**Using your own board?** Keep private design data, photographs and
+trained weights local. For CNN inspection, place the trained
 `presence_cnn.pt` and matching `presence_cnn.json` in `golden/`.
 Without the model or PyTorch, the app offers a less reliable color check.
 
