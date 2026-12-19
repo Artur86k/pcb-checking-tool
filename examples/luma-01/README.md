@@ -1,11 +1,11 @@
 # LUMA 01 · Find the missing resistor
 
-[Download the walkthrough (44 seconds, 1080p MP4)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4)
-
 LUMA 01 is a fictional 40 × 77 mm board. The bill of materials requires
 a 4.7 kΩ resistor at **R42**. The bottom photo shows two bare pads there.
 
-[![Walkthrough preview showing both sides of LUMA 01 in PCB Photo Overlay](preview.jpg)](walkthrough.mp4)
+https://github.com/user-attachments/assets/81d563db-6fcd-4c6e-825c-651f427ac735
+
+[Download the walkthrough (44 seconds, 1080p MP4)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4)
 
 ## Follow along
 

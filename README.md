@@ -14,13 +14,15 @@ score, or export the annotated view as a PNG.
 
 ## Try a sample inspection
 
-[Watch the 44-second walkthrough (MP4)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4) · [Open the example files and instructions](examples/luma-01/)
+Watch the 44-second walkthrough to find the missing resistor on **LUMA 01**,
+a fictional board with 92 placements.
 
-[![LUMA 01 in PCB Photo Overlay, showing the top and bottom photos with placement frames](examples/luma-01/preview.jpg)](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4)
+https://github.com/user-attachments/assets/81d563db-6fcd-4c6e-825c-651f427ac735
 
-Find the missing resistor on **LUMA 01**, a fictional board with 92
-placements. The example includes two AI-generated photos, a matching DXF,
-pick-and-place data and an Excel BOM. You can run it without a trained model.
+[Follow along with the example files](examples/luma-01/) · [Download MP4](https://github.com/Artur86k/pcb-checking-tool/raw/refs/heads/main/examples/luma-01/walkthrough.mp4)
+
+The example includes two AI-generated photos, a matching DXF, pick-and-place
+data and an Excel BOM. You can run it without a trained model.
 
 ## Quick start
 
