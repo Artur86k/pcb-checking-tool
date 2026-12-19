@@ -134,3 +134,9 @@ Run `python -m unittest discover -v` for the synthetic regression tests.
 
 The classifier checks whether a part appears mounted. A green frame does
 not verify its electrical value, polarity, precise placement or solder quality.
+
+## Acknowledgments
+
+- **[Artur86k](https://github.com/Artur86k)** — Project owner, engineering, testing and validation.
+- **Claude** — Initial development and algorithm implementation.
+- **ChatGPT (Codex)** — Code review, performance improvements, photo registration enhancements, regression testing, documentation and demonstration materials.
